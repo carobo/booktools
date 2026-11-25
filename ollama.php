@@ -63,7 +63,14 @@ function ollamaQuery($prompt, $images=[]) {
     return $content;
 }
 
-function ollamaMetadata($path, $metadata=[], $with_cover=true, $document_type=null) {
+/**
+ * Extracts metadata from a document and, optionally, classifies it.
+ *
+ * @param bool $classify When true, include "other" as a possible document_type
+ *                       and use the classification guidance intended for short
+ *                       documents (slides, spreadsheets, reports, ...).
+ */
+function ollamaMetadata($path, $metadata=[], $with_cover=true, $document_type=null, $classify=false) {
     $text = fileToText($path);
     $text = cleanup_for_ollama($text);
 
@@ -109,8 +116,14 @@ function ollamaMetadata($path, $metadata=[], $with_cover=true, $document_type=nu
         $type_hint = " This document has already been classified as \"$document_type\".\n";
     }
 
+    if ($classify) {
+        $document_type_prompt = 'document_type: one of "book", "article", "journal", "magazine", "other". Use "article" for a single scientific, scholarly or technical article/paper published in a journal, magazine or proceedings. Use "journal" for a complete issue or volume of an academic/scientific journal (containing several articles). Use "magazine" for a complete issue of a magazine, newsletter or other popular periodical. Use "other" for anything else, such as a presentation, slides, a balance sheet, a spreadsheet, a form, a catalogue, or a report that is not a published article. Use both the visual first page and the text: a document with an abstract, keywords, an introduction, a DOI or an ISSN in a journal header is usually an article or journal; a short PDF that is mostly slides, tables or financial figures is "other".';
+    } else {
+        $document_type_prompt = 'document_type: one of "book", "article", "journal", "magazine". Use "article" for a single scientific or scholarly article/paper. Use "journal" for a complete issue or volume of a journal. Use "magazine" for a complete issue of a magazine or a popular periodical.';
+    }
+
     $prompt = "You are an expert metadata extraction system. Your task is to extract the document's metadata from the provided text. For all fields except document_type, language and category, use a literal copy of text found in the input, do not hallucinate or infer. The title and authors fields are most critical. If any requested value is not found or seems incorrect or illegible, omit it from the output. Return the output in the requested JSON format. If a value is all upper case, convert it to title case. Return a JSON object with these keys:
-    document_type: one of \"book\", \"article\", \"journal\", \"magazine\". Use \"article\" for a single scientific or scholarly article/paper. Use \"journal\" for a complete issue or volume of a journal. Use \"magazine\" for a complete issue of a magazine or a popular periodical.
+    $document_type_prompt
     title: title of the book or article, including the subtitle if it has one. For a complete journal or magazine issue, use a descriptive title such as \"Volume 11, Number 1\" if the issue has no separate title$examples[title];
     authors: string with semicolon-separated list of author names, without titles or place names$examples[authors];
     series: name of the journal, magazine or book series the document belongs to$examples[series];
@@ -163,7 +176,7 @@ Output a JSON object with document_type, title, authors, series, volume, issue, 
     if ($with_cover && !empty($images)) {
         // Try again without cover image
         echo "Failed, trying again without cover image... ";
-        $retry = ollamaMetadata($path, $metadata, false, $document_type);
+        $retry = ollamaMetadata($path, $metadata, false, $document_type, $classify);
         if ($retry !== null) {
             return $retry;
         }

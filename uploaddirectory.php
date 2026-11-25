@@ -9,24 +9,36 @@ function done_with_file($path) {
     unlock($path);
 }
 
+$locks = [];
+
 function lock($path) {
-    $lockfile = "$path.lock";
-    $contents = @file_get_contents($lockfile);
-    if ($contents === false) {
-        file_put_contents($lockfile, getmypid());
-        return file_get_contents($lockfile) == getmypid();
-    } else if ($contents == getmypid()) {
+    global $locks;
+    if (isset($locks[$path])) {
         return true;
-    } else {
+    }
+    $lockfile = "$path.lock";
+    $fp = @fopen($lockfile, 'c');
+    if ($fp === false) return false;
+    if (!flock($fp, LOCK_EX | LOCK_NB)) {
+        fclose($fp);
         return false;
     }
+    ftruncate($fp, 0);
+    fwrite($fp, getmypid() . "\n");
+    fflush($fp);
+    // Keep the handle open for the whole run. The OS releases the lock when
+    // this process exits, so a crashed process can never leave a stale lock.
+    $locks[$path] = $fp;
+    return true;
 }
 
 function unlock($path) {
-    $lockfile = "$path.lock";
-    if (@file_get_contents($lockfile) == getmypid()) {
-        unlink($lockfile);
-    }
+    global $locks;
+    if (!isset($locks[$path])) return;
+    ftruncate($locks[$path], 0);
+    flock($locks[$path], LOCK_UN);
+    fclose($locks[$path]);
+    unset($locks[$path]);
 }
 
 $dir = $argv[1];
@@ -83,7 +95,7 @@ foreach ($paths as $path) {
     $done += 1;
 
     if (!is_file($path)) continue;
-    // if (!lock($path)) continue;
+    if (!lock($path)) continue;
 
     if (in_array(basename($path), $done_paths)) {
         done_with_file($path);
@@ -96,6 +108,7 @@ foreach ($paths as $path) {
         'isbn' => [],
         '_path' => $path,
     ];
+    $metadata_fetched = false;
 
     $pages = numberOfPages($path);
     $text = fileToText($path);
@@ -115,20 +128,23 @@ foreach ($paths as $path) {
         $metadata = mergeMetadata($metadata, $journal_issue_metadata);
     }
 
-    if ($pages !== null && $pages < 8) {
+    if ($pages !== null && $pages < 7) {
         echo "File has only ~$pages pages, skipping... ";
         done_with_file($path);
         continue;
     }
 
     if ($pages !== null && $pages < 24) {
-        echo "File has only ~$pages pages, checking whether it is an article... ";
-        $document_type = ollamaDocumentType($path, $metadata);
+        echo "File has only ~$pages pages, asking LLM for metadata and document type... ";
+        $short_metadata = ollamaMetadata($path, $metadata, true, $metadata['document_type'] ?? null, true);
+        $document_type = normalizeDocumentType(is_array($short_metadata) ? ($short_metadata['document_type'] ?? null) : null);
         if (isArticleDocumentType($document_type)) {
             echo "$document_type.\n";
+            $metadata = mergeMetadata($metadata, $short_metadata);
             $metadata['document_type'] = $document_type;
+            $metadata_fetched = true;
         } else {
-            echo "no" . ($document_type ? " ($document_type)" : "") . ".\n";
+            echo "not an article" . ($document_type ? " ($document_type)" : "") . ".\n";
             done_with_file($path);
             continue;
         }
@@ -221,7 +237,7 @@ foreach ($paths as $path) {
         $needs_llm = $needs_llm || empty($metadata['authors']) || empty($metadata['language']);
     }
 
-    if ($needs_llm) {
+    if ($needs_llm && !$metadata_fetched) {
         echo "Asking LLM for metadata... ";
         $ollamaMetadata = ollamaMetadata($path, $metadata, true, $metadata['document_type'] ?? null);
         if ($ollamaMetadata !== null) {
