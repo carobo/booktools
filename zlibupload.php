@@ -475,13 +475,31 @@ function zlibInitializeCtoken() {
 
 function zlibGetRequestedBooks($page = 1) {
     $zlibHost = ZLIB_HOST;
-    $fp = fopen('zlib_requested.new', 'w');
+    $isbns = [];
+    $pagesTotal = null;
+    $start = microtime(true);
+    $startPage = $page;
     while (true) {
-        echo "$page\n";
+        // At this point pages before $page have been fetched, not the current one.
+        $fetchedPages = $page - $startPage;
+        $remaining = 0;
+        if ($pagesTotal !== null && $fetchedPages > 0) {
+            $secondsPerPage = (microtime(true) - $start) / $fetchedPages;
+            $remainingPages = max(0, $pagesTotal - $page + 1);
+            $remaining = (int)ceil($secondsPerPage * $remainingPages / 60);
+        }
+        echo "$page/" . ($pagesTotal ?? '?') . " ($remaining min remaining)\n";
         $url = "https://$zlibHost/requests?page=$page";
         $response = zlibHttpRequest($url);
+        if (preg_match('~pagesTotal:\s*(\d+)~', $response, $matches)) {
+            $pagesTotal = (int)$matches[1];
+        }
         if (!preg_match_all('~isbn="([0-9]*[0-9X])"~', $response, $matches)) {
-            echo $response;
+            // The last page can be empty legitimately, but an empty earlier page
+            // means we got an error page instead of the requested books.
+            if ($pagesTotal === null || $page < $pagesTotal) {
+                throw new UnexpectedResponseException("No requested books found on page $page");
+            }
             break;
         }
         foreach ($matches[1] as $isbn) {
@@ -489,10 +507,19 @@ function zlibGetRequestedBooks($page = 1) {
                 $isbn = convertISBN10toISBN13($isbn);
             }
             if (strlen($isbn) == 13) {
-                fwrite($fp, "$isbn\n");
+                $isbns[] = $isbn;
             }
+        }
+        // pagesTotal can change while we're retrieving; use the latest value.
+        if ($pagesTotal !== null && $page >= $pagesTotal) {
+            break;
         }
         $page += 1;
         sleep(2);
     }
+    sort($isbns);
+    if (count($isbns) <= 100000) {
+        throw new UnexpectedResponseException('Only retrieved ' . count($isbns) . ' requested books');
+    }
+    atomic_file_put_contents('zlib_requested.txt', implode("\n", $isbns) . "\n");
 }
