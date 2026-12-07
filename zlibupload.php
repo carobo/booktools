@@ -473,7 +473,9 @@ function zlibInitializeCtoken() {
     }
 }
 
-function zlibGetRequestedBooks($page = 1) {
+function zlibGetRequestedBooks() {
+    $page = 1;
+    $retries = 0;
     $zlibHost = ZLIB_HOST;
     $isbns = [];
     $pagesTotal = null;
@@ -498,7 +500,12 @@ function zlibGetRequestedBooks($page = 1) {
             // The last page can be empty legitimately, but an empty earlier page
             // means we got an error page instead of the requested books.
             if ($pagesTotal === null || $page < $pagesTotal) {
-                throw new UnexpectedResponseException("No requested books found on page $page");
+                if ($retries++ >= 5) {
+                    throw new UnexpectedResponseException("No requested books found on page $page");
+                }
+                echo "No requested books found on page $page\n";
+                sleep(random_int(100, 300));
+                continue;
             }
             break;
         }
@@ -515,7 +522,8 @@ function zlibGetRequestedBooks($page = 1) {
             break;
         }
         $page += 1;
-        sleep(2);
+        $retries = 0;
+        sleep(random_int(1, 10));
     }
     sort($isbns);
     if (count($isbns) <= 100000) {

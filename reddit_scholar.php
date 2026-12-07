@@ -3,11 +3,12 @@
  * Download article PDFs that people share in r/Scholar comments.
  *
  * Requests in r/Scholar are often fulfilled one or more days after they are
- * posted, so this script does not look at new posts.  It reads the comment RSS
- * feed instead and picks up every comment that contains a link.  Most
+ * posted, so this script does not look at new posts.  It scrapes the comment
+ * listing page instead and picks up every comment that contains a link.  Most
  * fulfillments use MediaFire; those are downloaded with mdrs from
  * others/mediafire_rs-main.  Direct PDF links and Google Drive links are
- * handled as well.
+ * handled as well.  Reddit requests use a proxy by default because Reddit
+ * blocks Cloudflare Warp.
  *
  * Examples:
  *
@@ -28,7 +29,10 @@
  * downloads.tsv file records which paper title belongs to which file.
  */
 
-const RS_DEFAULT_FEED = 'https://www.reddit.com/r/Scholar/comments.rss';
+const RS_DEFAULT_URL = 'https://www.reddit.com/r/Scholar/comments/';
+// Reddit blocks Cloudflare Warp.  This proxy is used only for reddit.com
+// requests; MediaFire/PDF downloads still use the normal connection.
+const RS_DEFAULT_PROXY = 'http://20.98.234.24:8080';
 const RS_PAGE_SIZE = 100;
 
 $options = rsParseOptions($argv);
@@ -66,7 +70,10 @@ $stats = [
     'deferred' => 0,
 ];
 
-rsLog($options, 'Feed:   ' . $options['feed']);
+rsLog($options, 'URL:    ' . $options['url']);
+if ($options['proxy'] !== '') {
+    rsLog($options, 'Proxy:  ' . $options['proxy']);
+}
 rsLog($options, 'Output: ' . $outDir);
 rsLog($options, 'State:  ' . $stateFile);
 
@@ -77,8 +84,9 @@ if ($entries === null) {
     exit(1);
 }
 
-// Links in the feed that still need work.  Failed links are prepended below
-// so that a link which scrolled out of the RSS window is still retried.
+// Links in the comment listing that still need work.  Failed links are
+// prepended below so that a link which scrolled off the first page is still
+// retried.
 $pending = [];
 $pendingOrder = [];
 $seenThisRun = [];
@@ -227,7 +235,9 @@ fclose($lock);
 function rsParseOptions(array $argv): array
 {
     $defaults = [
-        'feed' => RS_DEFAULT_FEED,
+        'url' => RS_DEFAULT_URL,
+        'feed' => '',
+        'proxy' => RS_DEFAULT_PROXY,
         'out' => 'reddit-scholar-pdfs',
         'state' => '',
         'manifest' => '',
@@ -242,6 +252,7 @@ function rsParseOptions(array $argv): array
         'timeout' => 300,
         'delay' => 1.0,
         'cookie' => '',
+        'cookie-file' => '',
         'user-agent' => '',
         'mediafire-only' => false,
         'retry-failed' => false,
@@ -252,9 +263,9 @@ function rsParseOptions(array $argv): array
     ];
 
     $long = [
-        'feed:', 'out:', 'state:', 'manifest:', 'no-manifest', 'pages:',
+        'url:', 'feed:', 'proxy:', 'out:', 'state:', 'manifest:', 'no-manifest', 'pages:',
         'per-page:', 'max:', 'max-attempts:', 'mdrs:', 'mdrs-tries:',
-        'flare-solver:', 'timeout:', 'delay:', 'cookie:', 'user-agent:',
+        'flare-solver:', 'timeout:', 'delay:', 'cookie:', 'cookie-file:', 'user-agent:',
         'mediafire-only', 'retry-failed', 'list', 'dry-run', 'verbose', 'help',
     ];
 
@@ -270,6 +281,12 @@ function rsParseOptions(array $argv): array
             $opts[$name] = is_bool($opts[$name]) ? true : $value;
         }
     }
+
+    // --feed is kept as an alias for older cron entries.
+    if ($opts['feed'] !== '') {
+        $opts['url'] = $opts['feed'];
+    }
+    $opts['proxy'] = trim((string) $opts['proxy']);
 
     foreach (['pages', 'per-page', 'max', 'max-attempts', 'mdrs-tries', 'timeout'] as $name) {
         $opts[$name] = (int) $opts[$name];
@@ -291,14 +308,18 @@ function rsPrintHelp(): void
 Usage: php reddit_scholar.php [options]
 
 Downloads PDFs linked in comments on https://www.reddit.com/r/Scholar/.
-The comment Atom feed is used instead of the newest posts because requests are
-usually fulfilled a day or more after they are posted.  MediaFire links are
-downloaded with others/mediafire_rs-main/mdrs; direct PDF and Google Drive
-links are downloaded directly.
+Because Reddit no longer provides comment RSS feeds, the comment listing page is
+scraped instead.  Requests to reddit.com go through a proxy by default because
+Reddit blocks Cloudflare Warp.  MediaFire links are downloaded with
+others/mediafire_rs-main/mdrs; direct PDF and Google Drive links are downloaded
+directly.
 
 Options:
-  --feed URL          Comment RSS/Atom feed (default: r/Scholar comments.rss)
-  --pages N           Number of 100-comment feed pages to read (default: 1)
+  --url URL           Comment listing URL (default: r/Scholar/comments/)
+  --feed URL          Alias for --url (older cron entries)
+  --proxy URL         Proxy for reddit.com requests (default: built-in proxy;
+                      use --proxy '' to connect directly)
+  --pages N           Number of 100-comment pages to read (default: 1)
   --per-page N        Comments per page, 1-100 (default: 100)
   --max N             Maximum links to handle per run, 0 = no limit (default: 0)
   --max-attempts N    Give up on a failed link after N attempts (default: 3)
@@ -312,6 +333,7 @@ Options:
   --timeout N         Seconds allowed per download (default: 300)
   --delay N           Seconds between downloads (default: 1)
   --cookie STRING     Optional Cookie header for HTTP requests
+  --cookie-file FILE  Netscape cookie file sent to reddit.com requests
   --user-agent STRING Override the HTTP User-Agent
   --mediafire-only    Ignore direct PDF and Google Drive links
   --retry-failed      Retry failed links now, ignoring the retry backoff
@@ -321,13 +343,14 @@ Options:
   --help              Show this help
 
 How it works:
-  * Reddit's unauthenticated feed is rate-limited to roughly one request per
-    minute.  With the default single page this is not a problem.  If you use
-    --pages > 1 the script waits between requests when Reddit asks it to.
-  * The first run downloads every MediaFire/PDF link in the fetched feed.
+  * The comment listing is fetched as HTML.  Each comment is linked to its
+    post, so the paper title and a permalink are available without opening
+    every post.
+  * If --pages > 1 the script follows the listing's "next" links.
+  * The first run downloads every MediaFire/PDF link in the fetched pages.
     Later runs skip links that are already in the state file.
   * If a download fails it is retried on later runs, even after its comment
-    has scrolled out of the RSS window.
+    has scrolled off the first page.
   * MediaFire files keep their original names.  downloads.tsv records the
     r/Scholar paper title, comment URL, and the file(s) for each link.
 
@@ -399,38 +422,35 @@ function rsPruneSeenComments(array &$state): void
 function rsFetchEntries(array $options): ?array
 {
     $entries = [];
-    $after = '';
-    $offset = 0;
+    $next = '';
+    $url = $options['url'];
 
     for ($page = 1; $page <= $options['pages']; $page++) {
-        $params = ['limit' => $options['per-page']];
-        if ($after !== '') {
-            $params['after'] = $after;
-            $params['count'] = $offset;
+        if ($page === 1) {
+            $url = rsAddQueryParams($url, ['limit' => $options['per-page']]);
+        } else {
+            if ($next === '') {
+                break;
+            }
+            $url = $next;
         }
-
-        $url = $options['feed'];
-        $url .= (str_contains($url, '?') ? '&' : '?') . http_build_query($params);
 
         $response = rsFetchFeedPage($url, $options);
         if ($response === null) {
             return $entries ?: null;
         }
 
-        $pageEntries = rsParseFeed($response['body'], $options);
-        if (!$pageEntries) {
+        $parsed = rsParseCommentsPage($response['body'], $options);
+        if (!$parsed['entries']) {
             break;
         }
 
-        foreach ($pageEntries as $entry) {
+        foreach ($parsed['entries'] as $entry) {
             $entries[] = $entry;
         }
 
-        $last = end($pageEntries);
-        $after = $last['full_id'];
-        $offset += count($pageEntries);
-
-        if (count($pageEntries) < $options['per-page']) {
+        $next = $parsed['next'];
+        if ($next === '' || count($parsed['entries']) < $options['per-page']) {
             break;
         }
 
@@ -442,14 +462,37 @@ function rsFetchEntries(array $options): ?array
     return $entries;
 }
 
+function rsAddQueryParams(string $url, array $params): string
+{
+    $fragment = '';
+    $hash = strpos($url, '#');
+    if ($hash !== false) {
+        $fragment = substr($url, $hash);
+        $url = substr($url, 0, $hash);
+    }
+
+    $url .= (str_contains($url, '?') ? '&' : '?') . http_build_query($params);
+    return $url . $fragment;
+}
+
+
 function rsFetchFeedPage(string $url, array $options): ?array
 {
     $maxAttempts = 4;
+    $useCookies = ($options['cookie'] !== '' || $options['cookie-file'] !== '');
+    $cookieFile = (string) $options['cookie-file'];
+    $cookieFallbackTried = false;
+
+    if ($cookieFile !== '' && !is_readable($cookieFile)) {
+        rsLog($options, "Cookie file is not readable: $cookieFile");
+        $useCookies = $options['cookie'] !== '';
+        $cookieFile = '';
+    }
 
     for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
         $headers = [];
         $ch = curl_init($url);
-        curl_setopt_array($ch, [
+        $curlOptions = [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_MAXREDIRS => 5,
@@ -457,7 +500,7 @@ function rsFetchFeedPage(string $url, array $options): ?array
             CURLOPT_TIMEOUT => 90,
             CURLOPT_USERAGENT => rsFeedUserAgent($options),
             CURLOPT_HTTPHEADER => [
-                'Accept: application/atom+xml,application/xml;q=0.9,text/xml;q=0.8,*/*;q=0.5',
+                'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
                 'Accept-Language: en-US,en;q=0.9',
             ],
             CURLOPT_ENCODING => '',
@@ -473,38 +516,66 @@ function rsFetchFeedPage(string $url, array $options): ?array
                 }
                 return strlen($line);
             },
-        ]);
+        ];
 
-        if (!empty($options['cookie'])) {
-            curl_setopt($ch, CURLOPT_COOKIE, $options['cookie']);
+        if ($options['proxy'] !== '') {
+            $curlOptions[CURLOPT_PROXY] = $options['proxy'];
+            $curlOptions[CURLOPT_PROXYTYPE] = CURLPROXY_HTTP;
+        }
+
+        curl_setopt_array($ch, $curlOptions);
+
+        if ($useCookies) {
+            if ($options['cookie'] !== '') {
+                curl_setopt($ch, CURLOPT_COOKIE, $options['cookie']);
+            }
+            if ($cookieFile !== '') {
+                curl_setopt($ch, CURLOPT_COOKIEFILE, $cookieFile);
+            }
         }
 
         $body = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
         curl_close($ch);
+        $bodyText = (string) $body;
+
+        $blocked = $status === 403
+            && stripos($bodyText, 'blocked by network security') !== false;
+
+        // Reddit's WAF rejects some stale/invalid session cookies with a 403
+        // (or just hangs).  Public comment listings do not need a login, so
+        // retry the request without the cookie jar instead of giving up.
+        if ($useCookies && ($blocked || $status === 0) && !$cookieFallbackTried) {
+            $cookieFallbackTried = true;
+            $useCookies = false;
+            $cookieFile = '';
+            rsLog($options, 'Reddit rejected the supplied cookies; retrying without them.');
+            $attempt--;
+            continue;
+        }
 
         $remaining = isset($headers['x-ratelimit-remaining'])
             ? (float) $headers['x-ratelimit-remaining']
             : 1.0;
 
-        if ($body !== false && trim((string) $body) !== ''
+        if ($body !== false && trim($bodyText) !== ''
             && $status >= 200 && $status < 300
-            && !($remaining <= 0 && stripos((string) $body, '<feed') === false)) {
-            return ['body' => (string) $body, 'headers' => $headers];
+            && !($remaining <= 0 && stripos($bodyText, '<html') === false)) {
+            return ['body' => $bodyText, 'headers' => $headers];
         }
 
         $isRateLimit = $status === 429
-            || (($status >= 200 && $status < 300) && (trim((string) $body) === '' || $remaining <= 0));
+            || (($status >= 200 && $status < 300) && (trim($bodyText) === '' || $remaining <= 0));
         $isRetryable = $isRateLimit || $status === 0 || $status >= 500;
 
         if (!$isRetryable) {
-            rsLog($options, "Feed request failed (HTTP $status" . ($error ? ", $error" : '') . '): ' . $url);
+            rsLog($options, "Reddit request failed (HTTP $status" . ($error ? ", $error" : '') . '): ' . $url);
             return null;
         }
 
         if ($attempt >= $maxAttempts) {
-            rsLog($options, "Feed request failed after $maxAttempts attempts: " . $url);
+            rsLog($options, "Reddit request failed after $maxAttempts attempts: " . $url);
             return null;
         }
 
@@ -515,7 +586,12 @@ function rsFetchFeedPage(string $url, array $options): ?array
             $wait = 2 * $attempt;
         }
 
-        rsLog($options, "Reddit rate limit (HTTP $status); waiting {$wait}s before retrying.");
+        if ($status === 0) {
+            rsLog($options, 'Reddit request error (' . ($error !== '' ? $error : 'connection failed')
+                . "); waiting {$wait}s before retrying.");
+        } else {
+            rsLog($options, "Reddit rate limit (HTTP $status); waiting {$wait}s before retrying.");
+        }
         sleep($wait);
     }
 
@@ -524,9 +600,14 @@ function rsFetchFeedPage(string $url, array $options): ?array
 
 function rsWaitForRateLimit(array $headers, array $options): void
 {
-    $remaining = isset($headers['x-ratelimit-remaining'])
-        ? (float) $headers['x-ratelimit-remaining']
-        : 1.0;
+    if (!isset($headers['x-ratelimit-remaining'])) {
+        // The HTML listing does not always include Reddit's rate-limit
+        // headers.  Be polite when following pagination links.
+        sleep(2);
+        return;
+    }
+
+    $remaining = (float) $headers['x-ratelimit-remaining'];
     if ($remaining > 0) {
         return;
     }
@@ -550,51 +631,118 @@ function rsRateLimitWaitSeconds(array $headers): int
     return 0;
 }
 
-function rsParseFeed(string $xmlString, array $options): array
+function rsParseCommentsPage(string $html, array $options): array
 {
+    $result = ['entries' => [], 'next' => ''];
+
+    if (!class_exists('DOMDocument')) {
+        rsLog($options, 'The PHP DOM extension is required to scrape Reddit.');
+        return $result;
+    }
+
     $previous = libxml_use_internal_errors(true);
-    $xml = simplexml_load_string(
-        $xmlString,
-        'SimpleXMLElement',
-        LIBXML_NOCDATA | LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
+    $doc = new DOMDocument();
+    $loaded = $doc->loadHTML(
+        '<?xml encoding="UTF-8">' . $html,
+        LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
     );
     libxml_clear_errors();
     libxml_use_internal_errors($previous);
 
-    if ($xml === false) {
-        rsLog($options, 'Cannot parse the Reddit feed as XML.');
-        return [];
+    if (!$loaded) {
+        rsLog($options, 'Cannot parse the Reddit comments page as HTML.');
+        return $result;
     }
 
-    $entries = [];
-    foreach ($xml->entry as $entry) {
-        $fullId = trim((string) $entry->id);
-        $commentId = preg_replace('~^t1_~', '', $fullId);
-        $author = ltrim(trim((string) $entry->author->name), '/');
-        $author = preg_replace('~^u/~', '', $author);
+    $xpath = new DOMXPath($doc);
+    $nodes = $xpath->query(
+        "//div[@data-type='comment' and not(ancestor::div[@data-type='comment'])]"
+    );
+    if ($nodes === false) {
+        return $result;
+    }
 
-        $commentUrl = trim((string) $entry->link['href']);
-        $title = trim((string) $entry->title);
-        $title = preg_replace('~^/u/\S+\s+on\s+~u', '', $title);
+    foreach ($nodes as $node) {
+        $fullId = trim($node->getAttribute('data-fullname'));
+        if ($fullId === '') {
+            $elementId = trim($node->getAttribute('id'));
+            if (preg_match('~thing_(t1_[A-Za-z0-9]+)$~', $elementId, $m)) {
+                $fullId = $m[1];
+            }
+        }
+        if (!preg_match('~^t1_[A-Za-z0-9]+$~', $fullId)) {
+            continue;
+        }
+        $commentId = substr($fullId, 3);
+        $author = trim($node->getAttribute('data-author'));
 
-        $content = html_entity_decode(
-            (string) $entry->content,
-            ENT_QUOTES | ENT_HTML5,
-            'UTF-8'
+        $commentUrl = trim($node->getAttribute('data-permalink'));
+        if ($commentUrl !== '' && $commentUrl[0] === '/') {
+            $commentUrl = 'https://www.reddit.com' . $commentUrl;
+        } elseif ($commentUrl !== '' && !preg_match('~^https?://~i', $commentUrl)) {
+            $commentUrl = 'https://www.reddit.com/' . ltrim($commentUrl, '/');
+        }
+
+        $title = '';
+        $titleNodes = $xpath->query(
+            ".//p[contains(concat(' ', normalize-space(@class), ' '), ' parent ')]"
+            . "//a[contains(concat(' ', normalize-space(@class), ' '), ' title ')]",
+            $node
         );
+        if ($titleNodes !== false && $titleNodes->length > 0) {
+            $title = rsCleanLine($titleNodes->item(0)->textContent);
+        }
+        if ($title === '') {
+            $titleNodes = $xpath->query(".//a[@data-event-action='title']", $node);
+            if ($titleNodes !== false && $titleNodes->length > 0) {
+                $title = rsCleanLine($titleNodes->item(0)->textContent);
+            }
+        }
 
-        $entries[] = [
+        $bodyHtml = '';
+        $bodyNodes = $xpath->query(
+            ".//div[contains(concat(' ', normalize-space(@class), ' '), ' usertext-body ')]"
+            . "//div[contains(concat(' ', normalize-space(@class), ' '), ' md ')]",
+            $node
+        );
+        if ($bodyNodes !== false) {
+            foreach ($bodyNodes as $bodyNode) {
+                $bodyHtml .= (string) $doc->saveHTML($bodyNode);
+            }
+        }
+
+        $result['entries'][] = [
             'full_id' => $fullId,
-            'comment_id' => (string) $commentId,
+            'comment_id' => $commentId,
             'comment_url' => $commentUrl,
             'title' => $title !== '' ? $title : '(no title)',
             'author' => $author,
-            'links' => rsExtractUrls($content),
+            'links' => rsExtractUrls($bodyHtml),
             'automod' => strcasecmp($author, 'AutoModerator') === 0,
         ];
     }
 
-    return $entries;
+    $nextNodes = $xpath->query(
+        "//a[contains(concat(' ', normalize-space(@rel), ' '), ' next ')]"
+    );
+    if (($nextNodes === false || $nextNodes->length === 0)) {
+        $nextNodes = $xpath->query("//div[contains(@class,'next-button')]/a");
+    }
+    if ($nextNodes !== false && $nextNodes->length > 0) {
+        $next = html_entity_decode(
+            trim($nextNodes->item(0)->getAttribute('href')),
+            ENT_QUOTES | ENT_HTML5,
+            'UTF-8'
+        );
+        if (str_starts_with($next, '//')) {
+            $next = 'https:' . $next;
+        } elseif (str_starts_with($next, '/')) {
+            $next = 'https://www.reddit.com' . $next;
+        }
+        $result['next'] = $next;
+    }
+
+    return $result;
 }
 
 function rsExtractUrls(string $html): array
@@ -1402,8 +1550,12 @@ function rsLog(array $options, string $message): void
 {
     if ($options['verbose']
         || str_starts_with($message, 'Feed:')
+        || str_starts_with($message, 'URL:')
+        || str_starts_with($message, 'Proxy:')
         || str_starts_with($message, 'Output:')
         || str_starts_with($message, 'State:')
+        || str_starts_with($message, 'Reddit rejected')
+        || str_starts_with($message, 'Cookie file')
         || str_contains($message, 'waiting')
         || str_contains($message, 'No new links')) {
         echo $message . "\n";
