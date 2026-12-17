@@ -2634,10 +2634,37 @@ function ojsWriteSidecar(string $pdfPath, array $meta): bool
     return ojsWriteFileAtomic(ojsSidecarPath($pdfPath), $gzip);
 }
 
+function ojsPdfBodyOffset(string $body): ?int
+{
+    if (str_starts_with($body, '%PDF-')) {
+        return 0;
+    }
+    // Some OJS installations prepend a stray header line (for example
+    // "Content-Disposition: inline; filename=..." followed by a blank line)
+    // to the PDF body.  Skip such a printable preamble so the saved file is a
+    // clean PDF.
+    $head = substr($body, 0, 1024);
+    $pos = strpos($head, '%PDF-');
+    if ($pos === false || $pos === 0) {
+        return null;
+    }
+    $prefix = substr($body, 0, $pos);
+    if (preg_match('~^[\x09\x0A\x0D\x20-\x7E]+$~', $prefix)) {
+        return $pos;
+    }
+    return null;
+}
+
+function ojsNormalizePdfBody(string $body): ?string
+{
+    $offset = ojsPdfBodyOffset($body);
+    return $offset === null ? null : substr($body, $offset);
+}
+
 function ojsIsPdfResponse(array $response): bool
 {
     $body = (string) ($response['body'] ?? '');
-    if (str_starts_with($body, '%PDF-')) {
+    if (ojsPdfBodyOffset($body) !== null) {
         return true;
     }
     $type = strtolower((string) ($response['content_type'] ?? ''));
@@ -2676,9 +2703,12 @@ function ojsContentDispositionFilename(array $response): ?string
 
 function ojsSaveDownloadedPdf(OjsContext $ctx, array &$art, array $file, string $body, string $sourceUrl, string $sourceKind): bool
 {
-    if (!str_starts_with($body, '%PDF-')) {
+    $normalized = ojsNormalizePdfBody($body);
+    if ($normalized === null) {
+        ojsLog($ctx, "response is not a PDF: $sourceUrl", 'debug');
         return false;
     }
+    $body = $normalized;
 
     $isPrimary = ($file['stage'] ?? '') === 'PB';
     $target = $isPrimary ? ojsPrimaryPath($ctx, $art) : ojsSupplementPath($ctx, $art, $file);
