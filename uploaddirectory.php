@@ -203,11 +203,6 @@ foreach ($paths as $path) {
         continue;
     }
     $seen_md5[] = $md5;
-    if (hasMD5($md5)) {
-        echo "MD5 already in Anna's Archive.\n";
-        done_with_file($path);
-        continue;
-    }
 
     try {
         $isbns = getIsbnFromFile($path);
@@ -242,11 +237,6 @@ foreach ($paths as $path) {
                 }
                 if (!$isRequested && zlibHasIsbn($isbn)) {
                     echo "ISBN $isbn already in zlib.\n";
-                    done_with_file($path);
-                    continue 2;
-                }
-                if (!$isRequested && inAnnasArchive($isbn)) {
-                    echo "ISBN $isbn already in Anna's Archive.\n";
                     done_with_file($path);
                     continue 2;
                 }

@@ -30,13 +30,11 @@ while ($offset < $total) {
 
         try {
             if (isValidISBN($isbn)) {
-                if (zlibHasIsbn($isbn) || inAnnasArchive($isbn)) {
+                if (zlibHasIsbn($isbn)) {
                     continue;
                 }
             } else {
                 continue;
-                $search = cleanupSearchQuery($metadata['title'] . ' '. $metadata['author_sort']);
-                if (inAnnasArchive($search)) continue;
             }
         } catch (Exception $e) {
             continue;

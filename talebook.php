@@ -41,22 +41,9 @@ for ($i = 0; $i < $highest_id; $i++) {
 
     $requested = isValidISBN($isbn) && isRequested($isbn);
 
-    if (!$requested)
-    try {
-        if (isValidISBN($isbn)) {
-            if (zlibHasIsbn($isbn) || inAnnasArchive($isbn)) {
-                echo "ISBN already present.";
-                continue;
-            }
-        }
-        
-        $search = cleanupSearchQuery($metadata['title'] . ' '. $metadata['author_sort']);
-        if (inAnnasArchive($search)) {
-            echo "title already present.";
-            continue;
-        }
-    } catch (Exception $e) {
-        // pass
+    if (!$requested && isValidISBN($isbn) && zlibHasIsbn($isbn)) {
+        echo "ISBN already present.";
+        continue;
     }
 
     foreach ($metadata['files'] as $file) {

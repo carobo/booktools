@@ -20,7 +20,7 @@ while (true) {
         if (empty($isbns)) continue;
 
         foreach ($isbns as $isbn) {
-            if (zlibHasIsbn($isbn) || inAnnasArchive($isbn)) {
+            if (zlibHasIsbn($isbn)) {
                 continue 2;
             }
         }
@@ -29,8 +29,7 @@ while (true) {
         $title = $dom->querySelector('h2')->textContent;
         $author = $dom->querySelector('p.author a:first-child')->textContent;
 
-        $search = cleanupSearchQuery("$title $author");
-        if (str_contains($title, 'z-lib') || inAnnasArchive($search)) {
+        if (str_contains($title, 'z-lib')) {
             continue;
         }
 

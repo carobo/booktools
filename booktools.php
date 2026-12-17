@@ -138,30 +138,6 @@ function httpGet($url, $postfields=null, $headers=[]) {
     return $response;
 }
 
-function searchAnnasArchive($q) {
-    // $url = 'https://annas-archive.org/dyn/search_counts?' . http_build_query(['q' => $q]);
-    $url = 'https://annas-archive.gl/dyn/search_counts?' . http_build_query(['q' => $q]);
-    $response = httpGet($url);
-    $decoded = json_decode($response);
-    if (empty($response) || empty($decoded)) {
-        throw new UnexpectedResponseException($response);
-    }
-    return $decoded;
-}
-
-function inAnnasArchive($isbn) {
-    if (hasIsbn($isbn)) {
-        return true;
-    }
-
-    $counts = searchAnnasArchive($isbn);
-    $count = $counts->aarecords->value;
-    if ($count < 0) {
-        throw new UnexpectedResponseException($count);
-    }
-    return $count !== 0;
-}
-
 final class FileWriter {
     private \resource $fh;
     public int $size = 0;
@@ -1307,7 +1283,7 @@ function grepIsbns($txt) {
 
 function hasAnyIsbn($isbns) {
     foreach ($isbns as $isbn) {
-        if (zlibHasIsbn($isbn) || inAnnasArchive($isbn)) {
+        if (zlibHasIsbn($isbn)) {
             return true;
         }
     }
@@ -1320,15 +1296,6 @@ function zlibHasIsbn($isbn) {
     $res = $db->query($q);
     $result = $res->fetch_all();
     return !empty($result);
-}
-
-function hasMD5($md5_hex) {
-    $md5_bin = hex2bin($md5_hex);
-    return binarySearch('md5.bin', $md5_bin, 16, 16);
-}
-
-function hasIsbn($isbn) {
-    return binarySearch('aa_isbns.txt', $isbn, 14, 13);
 }
 
 function isRequested($isbn) {
