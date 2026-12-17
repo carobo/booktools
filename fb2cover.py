@@ -15,7 +15,7 @@ book = fb2book(sys.argv[1])
 cover = book.get_cover_image()
 if cover:
     # Save cover image
-    result = book.save_cover_image(output_dir=dirname(basedir))
+    result = book.save_cover_image(output_dir=basedir)
     if result:
         image_name, image_type = result
         print(f"{basedir}/{image_name}.{image_type}")

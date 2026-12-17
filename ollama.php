@@ -4,27 +4,37 @@ require_once('booktools.php');
 
 function ollamaQuery($prompt, $images=[]) {
     $userContent = $prompt;
-    if (!empty($images)) {
-        $userContent = [['type' => 'text', 'text' => $prompt]];
-        foreach ($images as $image) {
-            $mime = mime_content_type($image);
-            $base64 = base64_encode(file_get_contents($image));
-            $userContent[] = [
-                'type' => 'image_url',
-                'image_url' => [
-                    'url' => "data:$mime;base64,$base64"
-                ]
-            ];
+    $image_parts = [];
+    foreach ($images as $image) {
+        if (!is_file($image) || !is_readable($image)) {
+            fwrite(STDERR, "Skipping missing cover image: $image\n");
+            continue;
         }
+        $data = file_get_contents($image);
+        if ($data === false) {
+            fwrite(STDERR, "Skipping unreadable cover image: $image\n");
+            continue;
+        }
+        $mime = mime_content_type($image) ?: 'image/jpeg';
+        $base64 = base64_encode($data);
+        $image_parts[] = [
+            'type' => 'image_url',
+            'image_url' => [
+                'url' => "data:$mime;base64,$base64"
+            ]
+        ];
+    }
+    if (!empty($image_parts)) {
+        array_unshift($image_parts, ['type' => 'text', 'text' => $prompt]);
+        $userContent = $image_parts;
     }
 
     $system = 'You are an expert metadata extraction system for books, scientific articles, journals and magazines.
     Provide the requested information about the document, given the context in the user prompt.
     The response will be read by a computer, not by a human, so respond with either JSON or keywords.';
 
-    $ollama_url = 'http://localhost:9931/v1/chat/completions';
     $data = [
-        'model' => 'ministral-3:14b',
+        'model' => LLM_API_MODEL,
         'messages' => [
             ['role' => 'system', 'content' => $system],
             ['role' => 'user', 'content' => $userContent],
@@ -35,17 +45,18 @@ function ollamaQuery($prompt, $images=[]) {
 
     static $ch = null;
     if ($ch === null) {
-        $ch = curl_init($ollama_url);
+        $ch = curl_init(LLM_API_URL);
+        curl_setopt($ch, CURLOPT_TIMEOUT, TIMEOUT);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        // Always send JSON; some servers reject form-encoded large bodies.
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . LLM_API_KEY,
+        ]);
     }
-    curl_setopt($ch, CURLOPT_TIMEOUT, TIMEOUT);
-    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-    curl_setopt($ch, CURLOPT_POST, true);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    // llama-server returns 413 for large bodies sent as
-    // application/x-www-form-urlencoded, which is curl's default for
-    // string POSTFIELDS. Always send JSON.
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
 
     // Execute the request
     $response = curl_exec($ch);

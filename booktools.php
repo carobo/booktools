@@ -695,13 +695,13 @@ function pdfToText($path) {
     $first_page_count = $numPages > 0 ? min(11, $numPages) : 11;
 
     $cmd = escape_command([
-        'pdftotext', '-f', '1', '-l', (string) $first_page_count, '-nodiag', $path, '-'
+        'pdftotext', '-q', '-f', '1', '-l', (string) $first_page_count, '-nodiag', $path, '-'
     ]);
     $text .= `$cmd`;
 
     if ($numPages > $first_page_count) {
         $cmd = escape_command([
-            'pdftotext', '-f', (string) $numPages, '-l', (string) $numPages, '-nodiag', $path, '-'
+            'pdftotext', '-q', '-f', (string) $numPages, '-l', (string) $numPages, '-nodiag', $path, '-'
         ]);
         $text .= `$cmd`;
     }
@@ -1633,7 +1633,7 @@ function pdfCover($path) {
 
     if (!file_exists($png_path)) {
         $cmd = escape_command([
-            'pdftoppm', '-singlefile', '-cropbox', '-r', '80', '-png', $path, $path_without_ext
+            'pdftoppm', '-q', '-singlefile', '-cropbox', '-r', '80', '-png', $path, $path_without_ext
         ]);
         passthru($cmd);
     }
@@ -1659,7 +1659,7 @@ function pdfBackCover($path) {
 
     if (!file_exists($png_path)) {
         $cmd = escape_command([
-            'pdftoppm', '-singlefile', '-cropbox', '-r', '80', '-png', '-f', $pages, '-l', $pages, $path, $path_without_ext
+            'pdftoppm', '-q', '-singlefile', '-cropbox', '-r', '80', '-png', '-f', $pages, '-l', $pages, $path, $path_without_ext
         ]);
         passthru($cmd);
     }

@@ -83,6 +83,23 @@ function zlibContentType($metadata) {
     return isArticleMetadata($metadata) ? 'article' : 'book';
 }
 
+/**
+ * Many periodicals (magazines, journals, newspapers) do not have a personal
+ * author. zlib requires one, so fall back to the publisher, e.g.
+ * "The Wall Street Journal" -> "Dow Jones & Company, Inc.".
+ */
+function zlibAuthor($metadata, $book = null) {
+    $author = $metadata['authors'] ?? $metadata['author'] ?? null;
+    if (!empty($author)) {
+        return $author;
+    }
+    $publisher = $metadata['publisher'] ?? null;
+    if (empty($publisher) && is_object($book)) {
+        $publisher = $book->publisher ?? null;
+    }
+    return $publisher;
+}
+
 function zlibFtpUrl($metadata) {
     if (zlibContentType($metadata) === 'article') {
         if (defined('ZLIB_FTP_URL_ARTICLES') && ZLIB_FTP_URL_ARTICLES) {
@@ -173,7 +190,7 @@ function zlibSetMetadata($book, $metadata)
     $form['isbn'] = array_values(array_unique(array_filter($identifiers)));
 
     /* Override a few keys that use slightly different names in the API. */
-    $form['author']      = $metadata['authors'] ?? $metadata['author'] ?? '';
+    $form['author']      = zlibAuthor($metadata, $book) ?? '';
     $form['language']    = strtolower($metadata['language'] ?? '');
     $form['content_type'] = $content_type;
 
@@ -305,6 +322,12 @@ function zlibWebUpload($path, $metadata) {
         $fromZlib = zlibMetadataFromIsbn($book);
         echo '.';
         $metadata['authors'] = $fromZlib->book->author;
+    }
+    if (empty($metadata['authors'])) {
+        $metadata['authors'] = zlibAuthor($metadata, $book);
+        if (!empty($metadata['authors'])) {
+            echo " Using publisher as author.";
+        }
     }
     $book = zlibSetMetadata($book, $metadata);
     dotsleep();

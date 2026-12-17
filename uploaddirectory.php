@@ -2,6 +2,23 @@
 
 require_once('booktools.php');
 
+function load_metadata_sidecar($path) {
+    $sidecar = replace_extension($path, 'metadata.json');
+    if (!is_file($sidecar)) {
+        return null;
+    }
+    $raw = file_get_contents($sidecar);
+    if ($raw === false) {
+        return null;
+    }
+    $data = json_decode($raw, true);
+    if (!is_array($data)) {
+        echo "Unreadable metadata sidecar $sidecar.\n";
+        return null;
+    }
+    return $data;
+}
+
 function done_with_file($path) {
     global $done_file;
     file_put_contents($done_file, basename($path) . "\n", FILE_APPEND);
@@ -122,31 +139,49 @@ foreach ($paths as $path) {
         $metadata['issn'] = $issns;
     }
 
+    $sidecar_metadata = load_metadata_sidecar($path);
+    if ($sidecar_metadata !== null) {
+        echo "Using metadata sidecar.\n";
+        $metadata = mergeMetadata($metadata, $sidecar_metadata);
+    }
+
     $journal_issue_metadata = getJournalIssueMetadataFromFile($path, $text, $issns);
     if ($journal_issue_metadata !== null) {
         echo "Detected a complete journal issue.\n";
         $metadata = mergeMetadata($metadata, $journal_issue_metadata);
     }
 
-    if ($pages !== null && $pages < 7) {
+    if ($pages !== null && $pages < 6) {
         echo "File has only ~$pages pages, skipping... ";
         done_with_file($path);
         continue;
     }
 
     if ($pages !== null && $pages < 24) {
-        echo "File has only ~$pages pages, asking LLM for metadata and document type... ";
-        $short_metadata = ollamaMetadata($path, $metadata, true, $metadata['document_type'] ?? null, true);
-        $document_type = normalizeDocumentType(is_array($short_metadata) ? ($short_metadata['document_type'] ?? null) : null);
-        if (isArticleDocumentType($document_type)) {
-            echo "$document_type.\n";
-            $metadata = mergeMetadata($metadata, $short_metadata);
-            $metadata['document_type'] = $document_type;
-            $metadata_fetched = true;
+        $known_document_type = normalizeDocumentType($metadata['document_type'] ?? null);
+        if ($sidecar_metadata !== null && $known_document_type !== null) {
+            echo "File has only ~$pages pages, metadata sidecar says $known_document_type.\n";
+            if (isArticleDocumentType($known_document_type)) {
+                $metadata['document_type'] = $known_document_type;
+            } else {
+                echo "not an article ($known_document_type).\n";
+                done_with_file($path);
+                continue;
+            }
         } else {
-            echo "not an article" . ($document_type ? " ($document_type)" : "") . ".\n";
-            done_with_file($path);
-            continue;
+            echo "File has only ~$pages pages, asking LLM for metadata and document type... ";
+            $short_metadata = ollamaMetadata($path, $metadata, true, $metadata['document_type'] ?? null, true);
+            $document_type = normalizeDocumentType(is_array($short_metadata) ? ($short_metadata['document_type'] ?? null) : null);
+            if (isArticleDocumentType($document_type)) {
+                echo "$document_type.\n";
+                $metadata = mergeMetadata($metadata, $short_metadata);
+                $metadata['document_type'] = $document_type;
+                $metadata_fetched = true;
+            } else {
+                echo "not an article" . ($document_type ? " ($document_type)" : "") . ".\n";
+                done_with_file($path);
+                continue;
+            }
         }
     }
 
@@ -279,7 +314,7 @@ foreach ($paths as $path) {
         }
     }
 
-    if (isArticleDocumentType($document_type) && !empty($metadata['issn'])) {
+    if (isArticleDocumentType($document_type) && !empty($metadata['issn']) && empty($sidecar_metadata['series'] ?? null)) {
         $crossref_journal = getJournalTitleFromIssn($metadata['issn']);
         if (!empty($crossref_journal)) {
             echo "Using journal title from ISSN: $crossref_journal\n";
