@@ -240,6 +240,11 @@ foreach ($paths as $path) {
                     done_with_file($path);
                     continue 2;
                 }
+                if (!$isRequested && libgenHasIsbn($isbn)) {
+                    echo "ISBN $isbn already in libgen.\n";
+                    done_with_file($path);
+                    continue 2;
+                }
             } catch (Exception $e) {
                 var_dump($e);
             }

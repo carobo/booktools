@@ -30,7 +30,7 @@ while ($offset < $total) {
 
         try {
             if (isValidISBN($isbn)) {
-                if (zlibHasIsbn($isbn)) {
+                if (zlibHasIsbn($isbn) || libgenHasIsbn($isbn)) {
                     continue;
                 }
             } else {

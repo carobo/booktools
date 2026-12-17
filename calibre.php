@@ -53,7 +53,7 @@ foreach ($libraries as $library) {
             if (!$requested)
             try {
                 if (isValidISBN($isbn)) {
-                    if (zlibHasIsbn($isbn)) {
+                    if (zlibHasIsbn($isbn) || libgenHasIsbn($isbn)) {
                         continue;
                     }
                 }

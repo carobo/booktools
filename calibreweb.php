@@ -20,7 +20,7 @@ while (true) {
         if (empty($isbns)) continue;
 
         foreach ($isbns as $isbn) {
-            if (zlibHasIsbn($isbn)) {
+            if (zlibHasIsbn($isbn) || libgenHasIsbn($isbn)) {
                 continue 2;
             }
         }

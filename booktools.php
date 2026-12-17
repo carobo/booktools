@@ -1283,7 +1283,7 @@ function grepIsbns($txt) {
 
 function hasAnyIsbn($isbns) {
     foreach ($isbns as $isbn) {
-        if (zlibHasIsbn($isbn)) {
+        if (zlibHasIsbn($isbn) || libgenHasIsbn($isbn)) {
             return true;
         }
     }

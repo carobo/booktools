@@ -41,7 +41,7 @@ for ($i = 0; $i < $highest_id; $i++) {
 
     $requested = isValidISBN($isbn) && isRequested($isbn);
 
-    if (!$requested && isValidISBN($isbn) && zlibHasIsbn($isbn)) {
+    if (!$requested && isValidISBN($isbn) && (zlibHasIsbn($isbn) || libgenHasIsbn($isbn))) {
         echo "ISBN already present.";
         continue;
     }

@@ -396,6 +396,17 @@ function libgenTopics() {
     ];
 }
 
+function libgenHasIsbn($isbn) {
+    $url = 'https://' . LIBGEN_HOST . '/index.php?'
+        . http_build_query(['req' => $isbn])
+        . '&columns%5B%5D=i&objects%5B%5D=f&topics%5B%5D=l&topics%5B%5D=f&topics%5B%5D=r&filesuns=all';
+    $html = httpGet($url);
+    if (!preg_match('~Files\s*<span class="badge badge-primary">(\d+)</span>~', $html, $matches)) {
+        throw new UnexpectedResponseException($html);
+    }
+    return (int)$matches[1] > 0;
+}
+
 function libgenGetRequestedBooks() {
     $html = httpGet('https://libgen.bz/index.php?req=mode:req&curtab=e');
     $isbns = grepIsbns($html);
